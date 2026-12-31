@@ -1,0 +1,1740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Tactical Grid Duel — Playable Web Edition</title>
+<style>
+  :root {
+    --bg: #0b101c;
+    --panel: #121a2c;
+    --border: #3a4c70;
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --gold: #facc15;
+    --cyan: #22d3ee;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at 30% 20%, #16223b 0%, #0b101c 60%, #060912 100%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    padding: 12px;
+    gap: 8px;
+  }
+  .canvas-frame {
+    position: relative;
+    width: 100%;
+    max-width: 1054px;
+    max-height: calc(100vh - 44px);
+    aspect-ratio: 1054 / 724;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(96, 130, 185, 0.35);
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+    background: var(--bg);
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .footer-hint {
+    font-size: 12px;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    text-align: center;
+    opacity: 0.9;
+  }
+  .footer-hint kbd {
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--text);
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="canvas-frame">
+    <canvas id="game" width="1054" height="724" aria-label="Tactical Grid Duel"></canvas>
+  </div>
+  <div class="footer-hint">
+    Click blue tile to move · <kbd>SPACE</kbd> stay · <kbd>A</kbd> attack · <kbd>D</kbd> defend · <kbd>H</kbd> heal · <kbd>R</kbd> restart · <kbd>M</kbd> audio · <kbd>TAB</kbd> / <kbd>ESC</kbd> menu
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // --- CONSTANTS & CONFIGURATION ---
+  const GRID_SIZE = 10;
+  const CELL_SIZE = 68;
+  const BOARD_PX = GRID_SIZE * CELL_SIZE; // 680
+  const BOARD_PAD = 22;
+  const HUD_WIDTH = 330;
+  const W = BOARD_PX + BOARD_PAD * 2 + HUD_WIDTH; // 1054
+  const H = BOARD_PX + BOARD_PAD * 2; // 724
+  const HUD_X = BOARD_PAD * 2 + BOARD_PX; // 724
+
+  const C = {
+    panel: "#121a2c",
+    panelLight: "#1c2740",
+    panelBorder: "#3a4c70",
+    text: "#f1f5f9",
+    muted: "#94a3b8",
+    gold: "#facc15",
+    green: "#34d399",
+    red: "#f87171",
+    cyan: "#22d3ee",
+    blue: "#60a5fa",
+    purple: "#c084fc",
+    knight: "#3b82f6",
+    knightAccent: "#bfdbfe",
+    archer: "#06b6d4",
+    archerAccent: "#a5f3fc",
+    sniper: "#9333ea",
+    sniperAccent: "#d8b4fe",
+    berserker: "#ef4444",
+    berserkerAccent: "#fecaca",
+    warlord: "#dc2626",
+    warlordAccent: "#fde047",
+  };
+
+  // --- LEVEL DEFINITIONS ---
+  const LEVELS = {
+    1: {
+      name: "Ruined Courtyard",
+      bg: "#0b101c",
+      glow: "rgba(37, 56, 94, 0.34)",
+      tileA: "#202b40",
+      tileB: "#27344c",
+      tileEdge: "#161e2e",
+      pillarSide: "#2a3446",
+      pillarTop: "#4f5e78",
+      pillarTrim: "#7486a6",
+      mossA: "#347358",
+      mossB: "#4a9470",
+      moteColor: [125, 211, 252],
+      obstacles: [[3,2],[3,3],[3,4],[6,5],[6,6],[6,7],[4,8],[5,8]],
+      knightSpawn: [1, 4],
+      enemies: [
+        {
+          name: "Goblin Archer", role: "archer", x: 8, y: 2,
+          hp: 26, attack: 9, moveRange: 3, attackRange: 4,
+          color: C.archer, accent: C.archerAccent, label: "A", elite: false,
+        },
+        {
+          name: "Goblin Berserker", role: "berserker", x: 8, y: 7,
+          hp: 34, attack: 12, moveRange: 3, attackRange: 1,
+          color: C.berserker, accent: C.berserkerAccent, label: "B", elite: false,
+        },
+      ],
+    },
+    2: {
+      name: "Ember Sanctum",
+      bg: "#120c16",
+      glow: "rgba(120, 48, 42, 0.36)",
+      tileA: "#2c2230",
+      tileB: "#36293a",
+      tileEdge: "#1e1622",
+      pillarSide: "#3a262c",
+      pillarTop: "#62444e",
+      pillarTrim: "#9c666c",
+      mossA: "#92400e",
+      mossB: "#ea580c",
+      moteColor: [253, 186, 116],
+      obstacles: [[2,1],[2,2],[2,7],[4,4],[5,4],[4,5],[5,5],[7,2],[7,7],[7,8]],
+      knightSpawn: [1, 4],
+      enemies: [
+        {
+          name: "Goblin Sniper", role: "archer", x: 8, y: 1,
+          hp: 24, attack: 11, moveRange: 3, attackRange: 5,
+          color: C.sniper, accent: C.sniperAccent, label: "S", elite: true,
+        },
+        {
+          name: "Goblin Warlord", role: "berserker", x: 8, y: 5,
+          hp: 42, attack: 14, moveRange: 3, attackRange: 1,
+          color: C.warlord, accent: C.warlordAccent, label: "W", elite: true,
+        },
+        {
+          name: "Goblin Archer", role: "archer", x: 8, y: 8,
+          hp: 26, attack: 9, moveRange: 3, attackRange: 4,
+          color: C.archer, accent: C.archerAccent, label: "A", elite: false,
+        },
+      ],
+    },
+  };
+
+  // --- CANVAS SETUP ---
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+
+  // --- HELPERS ---
+  const key = (x, y) => `${x},${y}`;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
+  const manhattan = (x1, y1, x2, y2) => Math.abs(x1 - x2) + Math.abs(y1 - y2);
+
+  function gridToScreen(gx, gy) {
+    return [
+      BOARD_PAD + gx * CELL_SIZE + CELL_SIZE / 2,
+      BOARD_PAD + gy * CELL_SIZE + CELL_SIZE / 2,
+    ];
+  }
+
+  function screenToGrid(sx, sy) {
+    const gx = Math.floor((sx - BOARD_PAD) / CELL_SIZE);
+    const gy = Math.floor((sy - BOARD_PAD) / CELL_SIZE);
+    if (gx >= 0 && gx < GRID_SIZE && gy >= 0 && gy < GRID_SIZE) return [gx, gy];
+    return null;
+  }
+
+  function roundRect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function pointInRect(px, py, rect) {
+    return rect && px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
+  }
+
+  // --- PROCEDURAL WEB AUDIO SYNTH ---
+  class SoundFX {
+    constructor() {
+      this.ctx = null;
+      this.muted = false;
+    }
+    ensure() {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === "suspended") {
+        this.ctx.resume().catch(() => {});
+      }
+    }
+    tone(f0, f1, dur, vol = 0.14, type = "sine", noiseMix = 0) {
+      if (this.muted) return;
+      this.ensure();
+      if (!this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f0, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), now + dur);
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(vol, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+
+      if (noiseMix > 0) {
+        const bufSize = Math.floor(this.ctx.sampleRate * dur);
+        const buf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * (1 - i / bufSize);
+        }
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buf;
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(vol * noiseMix * 0.7, now);
+        nGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        noise.connect(nGain);
+        nGain.connect(this.ctx.destination);
+        noise.start(now);
+        noise.stop(now + dur + 0.02);
+      }
+    }
+    play(name) {
+      switch (name) {
+        case "step": this.tone(160, 85, 0.06, 0.08, "sine", 0.35); break;
+        case "slash": this.tone(420, 110, 0.14, 0.14, "sawtooth", 0.55); break;
+        case "crit": this.tone(680, 140, 0.22, 0.18, "square", 0.35); break;
+        case "bow": this.tone(520, 260, 0.10, 0.12, "sine", 0.25); break;
+        case "hit": this.tone(150, 48, 0.15, 0.16, "square", 0.55); break;
+        case "defend": this.tone(360, 620, 0.18, 0.12, "sine", 0.05); break;
+        case "heal": this.tone(440, 880, 0.28, 0.12, "sine", 0); break;
+        case "select": this.tone(520, 660, 0.05, 0.07, "sine"); break;
+        case "victory": this.tone(440, 880, 0.42, 0.15, "sine"); break;
+        case "level_up": this.tone(392, 784, 0.36, 0.15, "sine"); break;
+        case "defeat": this.tone(240, 90, 0.45, 0.15, "sawtooth", 0.15); break;
+        case "death": this.tone(190, 42, 0.32, 0.16, "sawtooth", 0.6); break;
+      }
+    }
+  }
+  const sfx = new SoundFX();
+
+  // --- PATHFINDING & LOS ---
+  function isBlocked(gx, gy, obstacles, occupied) {
+    if (gx < 0 || gx >= GRID_SIZE || gy < 0 || gy >= GRID_SIZE) return true;
+    const k = key(gx, gy);
+    if (obstacles.has(k)) return true;
+    if (occupied && occupied.has(k)) return true;
+    return false;
+  }
+
+  function bfsReachable(startX, startY, moveRange, obstacles, occupied) {
+    const visited = new Map();
+    const startK = key(startX, startY);
+    visited.set(startK, 0);
+    const q = [[startX, startY, 0]];
+    const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    while (q.length) {
+      const [x, y, d] = q.shift();
+      if (d >= moveRange) continue;
+      for (const [dx, dy] of dirs) {
+        const nx = x + dx, ny = y + dy;
+        const nk = key(nx, ny);
+        if (visited.has(nk)) continue;
+        if (isBlocked(nx, ny, obstacles, occupied)) continue;
+        visited.set(nk, d + 1);
+        q.push([nx, ny, d + 1]);
+      }
+    }
+    return visited;
+  }
+
+  function aStarPath(sx, sy, tx, ty, obstacles, occupied) {
+    if (sx === tx && sy === ty) return [[sx, sy]];
+    const open = [[manhattan(sx, sy, tx, ty), 0, sx, sy]];
+    const cameFrom = new Map();
+    const gScore = new Map([[key(sx, sy), 0]]);
+    const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+    while (open.length) {
+      open.sort((a, b) => a[0] - b[0]);
+      const [, g, x, y] = open.shift();
+      if (x === tx && y === ty) {
+        const path = [];
+        let cur = key(tx, ty);
+        while (cur) {
+          const [cx, cy] = cur.split(",").map(Number);
+          path.push([cx, cy]);
+          cur = cameFrom.get(cur);
+        }
+        return path.reverse();
+      }
+      for (const [dx, dy] of dirs) {
+        const nx = x + dx, ny = y + dy;
+        const nk = key(nx, ny);
+        if (!(nx === tx && ny === ty) && isBlocked(nx, ny, obstacles, occupied)) continue;
+        if (obstacles.has(nk)) continue;
+        const ng = g + 1;
+        if (!gScore.has(nk) || ng < gScore.get(nk)) {
+          gScore.set(nk, ng);
+          cameFrom.set(nk, key(x, y));
+          open.push([ng + manhattan(nx, ny, tx, ty), ng, nx, ny]);
+        }
+      }
+    }
+    return [];
+  }
+
+  function hasLOS(x0, y0, x1, y1, obstacles) {
+    let cx = x0, cy = y0;
+    const dx = Math.abs(x1 - x0);
+    const dy = Math.abs(y1 - y0);
+    const sx = x0 < x1 ? 1 : -1;
+    const sy = y0 < y1 ? 1 : -1;
+    let err = dx - dy;
+    while (!(cx === x1 && cy === y1)) {
+      const e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; cx += sx; }
+      if (e2 < dx) { err += dx; cy += sy; }
+      if (!(cx === x1 && cy === y1) && obstacles.has(key(cx, cy))) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // --- UNIT MODEL ---
+  function createUnit(cfg) {
+    const [sx, sy] = gridToScreen(cfg.x, cfg.y);
+    return {
+      ...cfg,
+      maxHp: cfg.hp,
+      displayHp: cfg.hp,
+      sx, sy,
+      vx: 0, vy: 0,
+      scaleX: 1, scaleY: 1,
+      flash: 0,
+      bobPhase: Math.random() * Math.PI * 2,
+      defending: false,
+      enraged: false,
+      stunned: false,
+      alive: true,
+      deathAlpha: 1,
+      hopPath: [],
+      hopIdx: 0,
+      hopT: 0,
+      lunge: null,
+    };
+  }
+
+  // --- GAME STATE ---
+  let screen = "MENU"; // MENU, HELP, PLAYING, LEVEL_CLEAR, VICTORY, DEFEAT
+  let levelNum = 1;
+  let turnNum = 1;
+  let phase = "PLAYER_MOVE"; // PLAYER_MOVE, PLAYER_ACT, ANIMATING, ENEMY_TURN
+  let obstacles = new Set();
+  let knight = null;
+  let enemies = [];
+  let potions = 3;
+  let score = 0;
+  let hoverTile = null;
+  let mouse = { x: -1, y: -1 };
+  let reachable = new Map();
+  let previewPath = [];
+  let logs = [];
+  let time = 0;
+  let hitstop = 0;
+  let shake = 0;
+  let particles = [];
+  let floatTexts = [];
+  let projectiles = [];
+  let motes = [];
+  let enemyQueue = [];
+  let enemyDelay = 0;
+  let activeEnemy = null;
+  let afterAnim = null;
+  let pendingClear = false;
+  let hudButtons = {};
+  let menuButtons = {};
+
+  function addLog(msg, color = C.text) {
+    logs.unshift({ msg, color });
+    if (logs.length > 5) logs.pop();
+  }
+
+  function spawnMotes(levelData) {
+    motes = [];
+    for (let i = 0; i < 34; i++) {
+      motes.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: 1.2 + Math.random() * 2.4,
+        vx: (Math.random() - 0.5) * 14,
+        vy: -8 - Math.random() * 14,
+        a: 0.15 + Math.random() * 0.35,
+        color: levelData.moteColor,
+      });
+    }
+  }
+
+  function spawnParticles(x, y, count, color, speed = 150, size = 3.5, gravity = 280) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = speed * (0.3 + Math.random() * 0.9);
+      particles.push({
+        x, y,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 45,
+        color,
+        size: size * (0.6 + Math.random() * 0.8),
+        life: 0.32 + Math.random() * 0.36,
+        maxLife: 0.68,
+        gravity,
+      });
+    }
+  }
+
+  function spawnText(x, y, text, color, scale = 1.0) {
+    floatTexts.push({ x, y, text, color, scale, life: 1.05, maxLife: 1.05, vy: -64 });
+  }
+
+  function occupiedSet(excludeUnit = null) {
+    const s = new Set();
+    if (knight && knight.alive && knight !== excludeUnit) s.add(key(knight.x, knight.y));
+    for (const e of enemies) {
+      if (e.alive && e !== excludeUnit) s.add(key(e.x, e.y));
+    }
+    return s;
+  }
+
+  function updateReachable() {
+    if (phase === "PLAYER_MOVE" && knight && knight.alive) {
+      reachable = bfsReachable(knight.x, knight.y, knight.moveRange, obstacles, occupiedSet(knight));
+    } else {
+      reachable = new Map();
+      previewPath = [];
+    }
+  }
+
+  function loadLevel(num, carryOver = false) {
+    levelNum = num;
+    const data = LEVELS[levelNum];
+    obstacles = new Set(data.obstacles.map(([x, y]) => key(x, y)));
+    const prevHp = carryOver && knight ? knight.hp : 55;
+    const prevPotions = carryOver ? potions + 1 : 3;
+
+    knight = createUnit({
+      name: "Sir Knight",
+      role: "knight",
+      x: data.knightSpawn[0],
+      y: data.knightSpawn[1],
+      hp: 55,
+      attack: 16,
+      moveRange: 3,
+      attackRange: 1,
+      color: C.knight,
+      accent: C.knightAccent,
+      label: "K",
+      elite: false,
+    });
+    if (carryOver) {
+      knight.hp = Math.min(knight.maxHp, prevHp + 20);
+      knight.displayHp = knight.hp;
+    }
+    potions = prevPotions;
+    enemies = data.enemies.map(e => createUnit({ ...e }));
+    particles = [];
+    floatTexts = [];
+    projectiles = [];
+    logs = [];
+    turnNum = 1;
+    phase = "PLAYER_MOVE";
+    screen = "PLAYING";
+    enemyQueue = [];
+    activeEnemy = null;
+    afterAnim = null;
+    pendingClear = false;
+    spawnMotes(data);
+    updateReachable();
+
+    if (carryOver) {
+      addLog(`Entered ${data.name}! (+20 HP, +1 Potion)`, C.gold);
+      sfx.play("level_up");
+    } else {
+      addLog(`Stage ${levelNum}: ${data.name}`, C.gold);
+      addLog("Your turn: click a blue tile or press SPACE.", C.muted);
+    }
+  }
+
+  function startNewGame() {
+    score = 0;
+    loadLevel(1, false); // Strictly starts at Level 1!
+  }
+
+  function getAttackableEnemies() {
+    if (!knight || !knight.alive) return [];
+    return enemies.filter(e => e.alive && manhattan(knight.x, knight.y, e.x, e.y) <= knight.attackRange);
+  }
+
+  function startHop(unit, path, doneCb) {
+    if (!path || path.length <= 1) {
+      if (doneCb) doneCb();
+      return;
+    }
+    unit.hopPath = path;
+    unit.hopIdx = 0;
+    unit.hopT = 0;
+    phase = "ANIMATING";
+    afterAnim = doneCb;
+    sfx.play("step");
+  }
+
+  function applyDamage(target, dmg, isCrit, source) {
+    const actual = target.defending ? Math.max(1, Math.floor(dmg * 0.5)) : dmg;
+    target.hp = Math.max(0, target.hp - actual);
+    target.flash = 0.22;
+    target.scaleX = 1.24;
+    target.scaleY = 0.78;
+    const dx = target.sx - source.sx;
+    const dy = target.sy - source.sy;
+    const len = Math.hypot(dx, dy) || 1;
+    target.vx += (dx / len) * 240;
+    target.vy += (dy / len) * 240;
+
+    hitstop = isCrit ? 0.085 : 0.045;
+    shake = Math.max(shake, isCrit ? 11 : 6);
+    spawnParticles(target.sx, target.sy, isCrit ? 22 : 12, isCrit ? C.gold : C.red, isCrit ? 210 : 150, isCrit ? 4.2 : 3.2);
+    if (isCrit) {
+      spawnText(target.sx, target.sy - 26, `CRIT -${actual}!`, C.gold, 1.22);
+      sfx.play("crit");
+    } else {
+      spawnText(target.sx, target.sy - 22, target.defending ? `BLOCK -${actual}` : `-${actual}`, target.defending ? C.cyan : C.red, 1.0);
+      sfx.play("hit");
+    }
+
+    if (target.hp <= 0) {
+      target.alive = false;
+      sfx.play("death");
+      spawnParticles(target.sx, target.sy, 26, target.color, 220, 4.5, 320);
+      if (target !== knight) {
+        score += target.elite ? 250 : 150;
+        addLog(`${target.name} defeated!`, C.green);
+      } else {
+        addLog("Sir Knight has fallen...", C.red);
+      }
+      return true;
+    }
+
+    // Single-round Stun mechanic when player strikes a surviving enemy
+    if (source === knight && target !== knight) {
+      target.stunned = true;
+      spawnText(target.sx, target.sy - 46, "STUNNED!", C.gold, 0.92);
+      addLog(`${target.name} stunned for this round!`, C.gold);
+    }
+
+    // Blood Rage for berserker/warlord at <= 50% HP
+    if (target.role === "berserker" && !target.enraged && target.hp <= Math.floor(target.maxHp * 0.5)) {
+      target.enraged = true;
+      target.attack += 3;
+      spawnText(target.sx, target.sy - 62, "BLOOD RAGE +3!", C.red, 0.95);
+      addLog(`${target.name} enters Blood Rage (+3 ATK)!`, C.red);
+    }
+    return false;
+  }
+
+  function knightAttack(target) {
+    if (!target || !target.alive) return;
+    phase = "ANIMATING";
+    knight.defending = false;
+    const isCrit = Math.random() < 0.22;
+    const dmg = isCrit ? Math.round(knight.attack * 1.5) : knight.attack;
+    sfx.play("slash");
+    knight.lunge = {
+      ox: knight.sx, oy: knight.sy,
+      tx: lerp(knight.sx, target.sx, 0.48),
+      ty: lerp(knight.sy, target.sy, 0.48),
+      t: 0, hit: false,
+      onHit: () => {
+        applyDamage(target, dmg, isCrit, knight);
+        if (!isCrit) addLog(`Struck ${target.name} for ${dmg} DMG.`, C.text);
+        else addLog(`CRITICAL hit on ${target.name} for ${dmg}!`, C.gold);
+      },
+      onDone: () => {
+        if (checkVictoryOrClear()) return;
+        beginEnemyPhase();
+      },
+    };
+  }
+
+  function knightDefend() {
+    if (phase !== "PLAYER_ACT" && phase !== "PLAYER_MOVE") return;
+    knight.defending = true;
+    knight.scaleX = 0.88;
+    knight.scaleY = 1.16;
+    sfx.play("defend");
+    spawnParticles(knight.sx, knight.sy, 14, C.cyan, 110, 3.2, -30);
+    spawnText(knight.sx, knight.sy - 26, "SHIELD UP", C.cyan, 1.0);
+    addLog("Shield Stance: -50% incoming DMG.", C.cyan);
+    beginEnemyPhase();
+  }
+
+  function knightHeal() {
+    if (potions <= 0 || knight.hp >= knight.maxHp) return;
+    if (phase !== "PLAYER_ACT" && phase !== "PLAYER_MOVE") return;
+    potions -= 1;
+    const amt = Math.min(18, knight.maxHp - knight.hp);
+    knight.hp += amt;
+    sfx.play("heal");
+    spawnParticles(knight.sx, knight.sy, 18, C.green, 120, 3.4, -70);
+    spawnText(knight.sx, knight.sy - 26, `+${amt} HP`, C.green, 1.05);
+    addLog(`Used Heal Potion (+${amt} HP).`, C.green);
+    beginEnemyPhase();
+  }
+
+  function checkVictoryOrClear() {
+    const aliveEnemies = enemies.filter(e => e.alive);
+    if (aliveEnemies.length === 0) {
+      if (LEVELS[levelNum + 1]) {
+        screen = "LEVEL_CLEAR";
+        phase = "ANIMATING";
+        sfx.play("level_up");
+        addLog(`Cleared ${LEVELS[levelNum].name}!`, C.gold);
+      } else {
+        screen = "VICTORY";
+        phase = "ANIMATING";
+        sfx.play("victory");
+        addLog("VICTORY! All realms cleared!", C.gold);
+      }
+      return true;
+    }
+    if (!knight.alive) {
+      screen = "DEFEAT";
+      phase = "ANIMATING";
+      sfx.play("defeat");
+      return true;
+    }
+    return false;
+  }
+
+  function beginEnemyPhase() {
+    if (checkVictoryOrClear()) return;
+    phase = "ENEMY_TURN";
+    enemyQueue = enemies.filter(e => e.alive);
+    enemyDelay = 0.25;
+    activeEnemy = null;
+  }
+
+  function chooseEnemyTile(enemy) {
+    const occ = occupiedSet(enemy);
+    const reach = bfsReachable(enemy.x, enemy.y, enemy.moveRange, obstacles, occ);
+    let bestTile = [enemy.x, enemy.y];
+    let bestScore = -1e9;
+
+    for (const [k] of reach) {
+      const [tx, ty] = k.split(",").map(Number);
+      const d = manhattan(tx, ty, knight.x, knight.y);
+      let s = 0;
+      if (enemy.role === "archer") {
+        const los = hasLOS(tx, ty, knight.x, knight.y, obstacles);
+        if (d >= 2 && d <= enemy.attackRange && los) {
+          s = 100 - 6 * Math.abs(d - 3);
+        } else if (d === 1 && los) {
+          s = -20;
+        } else {
+          s = -10 * Math.abs(d - 3) + (los ? 15 : -10);
+        }
+      } else {
+        s = -10 * d + (d === 1 ? 35 : 0);
+      }
+      if (tx === enemy.x && ty === enemy.y) s += 0.2;
+      if (s > bestScore) {
+        bestScore = s;
+        bestTile = [tx, ty];
+      }
+    }
+    return bestTile;
+  }
+
+  function processNextEnemy() {
+    if (checkVictoryOrClear()) return;
+    if (enemyQueue.length === 0) {
+      turnNum += 1;
+      knight.defending = false;
+      phase = "PLAYER_MOVE";
+      updateReachable();
+      addLog(`--- Turn ${turnNum} ---`, C.muted);
+      return;
+    }
+
+    const e = enemyQueue.shift();
+    if (!e.alive) {
+      enemyDelay = 0.05;
+      return;
+    }
+
+    // Single-round Stun: skip this enemy's strike for this round only
+    if (e.stunned) {
+      e.stunned = false;
+      spawnText(e.sx, e.sy - 26, "STUN SKIP!", C.gold, 0.96);
+      addLog(`${e.name} is stunned and skips its turn!`, C.gold);
+      enemyDelay = 0.45;
+      return;
+    }
+
+    const occ = occupiedSet(e);
+    const [tx, ty] = chooseEnemyTile(e);
+    const path = aStarPath(e.x, e.y, tx, ty, obstacles, occ);
+
+    const doEnemyAttack = () => {
+      phase = "ENEMY_TURN";
+      const d = manhattan(e.x, e.y, knight.x, knight.y);
+      const canHit = d <= e.attackRange && (e.role !== "archer" || hasLOS(e.x, e.y, knight.x, knight.y, obstacles));
+      if (!canHit) {
+        enemyDelay = 0.28;
+        return;
+      }
+      const isCrit = e.enraged && Math.random() < 0.22;
+      const dmg = isCrit ? Math.round(e.attack * 1.45) : e.attack;
+
+      if (e.role === "archer") {
+        sfx.play("bow");
+        projectiles.push({
+          sx: e.sx, sy: e.sy,
+          tx: knight.sx, ty: knight.sy,
+          t: 0, dur: 0.30,
+          color: e.accent,
+          onHit: () => {
+            applyDamage(knight, dmg, isCrit, e);
+            addLog(`${e.name} shoots for ${knight.defending ? Math.max(1, Math.floor(dmg * 0.5)) : dmg}.`, C.red);
+            if (!checkVictoryOrClear()) enemyDelay = 0.3;
+          },
+        });
+      } else {
+        sfx.play("slash");
+        e.lunge = {
+          ox: e.sx, oy: e.sy,
+          tx: lerp(e.sx, knight.sx, 0.46),
+          ty: lerp(e.sy, knight.sy, 0.46),
+          t: 0, hit: false,
+          onHit: () => {
+            applyDamage(knight, dmg, isCrit, e);
+            addLog(`${e.name} strikes for ${knight.defending ? Math.max(1, Math.floor(dmg * 0.5)) : dmg}.`, C.red);
+          },
+          onDone: () => {
+            if (!checkVictoryOrClear()) enemyDelay = 0.28;
+          },
+        };
+      }
+    };
+
+    if (path.length > 1) {
+      startHop(e, path, doEnemyAttack);
+    } else {
+      doEnemyAttack();
+    }
+  }
+
+  // --- UPDATE LOOP ---
+  function update(dt) {
+    time += dt;
+    if (hitstop > 0) {
+      hitstop = Math.max(0, hitstop - dt);
+      return;
+    }
+    shake = Math.max(0, shake - dt * 28);
+
+    // Motes
+    for (const m of motes) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      if (m.y < -8) { m.y = H + 8; m.x = Math.random() * W; }
+      if (m.x < -8) m.x = W + 8;
+      if (m.x > W + 8) m.x = -8;
+    }
+
+    // Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      p.vy += p.gravity * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    // Floating texts
+    for (let i = floatTexts.length - 1; i >= 0; i--) {
+      const f = floatTexts[i];
+      f.life -= dt;
+      f.y += f.vy * dt;
+      f.vy *= 0.94;
+      if (f.life <= 0) floatTexts.splice(i, 1);
+    }
+
+    // Projectiles
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+      const pr = projectiles[i];
+      pr.t += dt / pr.dur;
+      if (pr.t >= 1) {
+        projectiles.splice(i, 1);
+        if (pr.onHit) pr.onHit();
+      }
+    }
+
+    // Units physics & animation
+    const allUnits = knight ? [knight, ...enemies] : [];
+    for (const u of allUnits) {
+      u.bobPhase += dt * 3.1;
+      u.displayHp = lerp(u.displayHp, u.hp, Math.min(1, dt * 8));
+      u.flash = Math.max(0, u.flash - dt);
+      u.scaleX = lerp(u.scaleX, 1, Math.min(1, dt * 11));
+      u.scaleY = lerp(u.scaleY, 1, Math.min(1, dt * 11));
+
+      if (!u.alive) {
+        u.deathAlpha = Math.max(0, u.deathAlpha - dt * 2.2);
+      }
+
+      if (u.hopPath.length > 1) {
+        u.hopT += dt * 6.4;
+        if (u.hopT >= 1) {
+          u.hopT = 0;
+          u.hopIdx += 1;
+          const [gx, gy] = u.hopPath[u.hopIdx];
+          u.x = gx; u.y = gy;
+          const [sx, sy] = gridToScreen(gx, gy);
+          u.sx = sx; u.sy = sy;
+          u.scaleX = 1.12; u.scaleY = 0.88;
+          sfx.play("step");
+          if (u.hopIdx >= u.hopPath.length - 1) {
+            u.hopPath = [];
+            u.hopIdx = 0;
+            const cb = afterAnim;
+            afterAnim = null;
+            if (cb) cb();
+          }
+        } else {
+          const [x0, y0] = gridToScreen(...u.hopPath[u.hopIdx]);
+          const [x1, y1] = gridToScreen(...u.hopPath[u.hopIdx + 1]);
+          u.sx = lerp(x0, x1, u.hopT);
+          u.sy = lerp(y0, y1, u.hopT) - Math.sin(u.hopT * Math.PI) * 18;
+        }
+      } else if (u.lunge) {
+        u.lunge.t += dt * 5.8;
+        if (u.lunge.t >= 0.45 && !u.lunge.hit) {
+          u.lunge.hit = true;
+          u.lunge.onHit();
+        }
+        if (u.lunge.t >= 1) {
+          u.sx = u.lunge.ox;
+          u.sy = u.lunge.oy;
+          const cb = u.lunge.onDone;
+          u.lunge = null;
+          if (cb) cb();
+        } else {
+          const k = Math.sin(u.lunge.t * Math.PI);
+          u.sx = lerp(u.lunge.ox, u.lunge.tx, k);
+          u.sy = lerp(u.lunge.oy, u.lunge.ty, k);
+        }
+      } else {
+        const [tx, ty] = gridToScreen(u.x, u.y);
+        u.vx = (u.vx + (tx - u.sx) * 90 * dt) * Math.pow(0.08, dt);
+        u.vy = (u.vy + (ty - u.sy) * 90 * dt) * Math.pow(0.08, dt);
+        u.sx += u.vx * dt;
+        u.sy += u.vy * dt;
+      }
+    }
+
+    // Enemy turn sequencer
+    if (screen === "PLAYING" && phase === "ENEMY_TURN" && !projectiles.length) {
+      if (enemyDelay > 0) {
+        enemyDelay -= dt;
+        if (enemyDelay <= 0) processNextEnemy();
+      }
+    }
+  }
+
+  // --- DRAWING ---
+  function drawMotes() {
+    for (const m of motes) {
+      ctx.fillStyle = `rgba(${m.color[0]},${m.color[1]},${m.color[2]},${m.a})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawPillar(gx, gy, lv) {
+    const x = BOARD_PAD + gx * CELL_SIZE;
+    const y = BOARD_PAD + gy * CELL_SIZE;
+    const p = 5;
+    // shadow
+    ctx.fillStyle = "rgba(0,0,0,0.34)";
+    roundRect(x + p + 3, y + p + 6, CELL_SIZE - p * 2, CELL_SIZE - p * 2, 7);
+    ctx.fill();
+    // side
+    ctx.fillStyle = lv.pillarSide;
+    roundRect(x + p, y + p + 4, CELL_SIZE - p * 2, CELL_SIZE - p * 2 - 4, 7);
+    ctx.fill();
+    // top face
+    ctx.fillStyle = lv.pillarTop;
+    roundRect(x + p, y + p - 4, CELL_SIZE - p * 2, CELL_SIZE - p * 2 - 10, 6);
+    ctx.fill();
+    ctx.strokeStyle = lv.pillarTrim;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // moss/ember dots
+    ctx.fillStyle = lv.mossA;
+    ctx.beginPath();
+    ctx.arc(x + 19, y + 18, 5.5, 0, Math.PI * 2);
+    ctx.arc(x + 47, y + 27, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = lv.mossB;
+    ctx.beginPath();
+    ctx.arc(x + 17, y + 16, 3.0, 0, Math.PI * 2);
+    ctx.arc(x + 45, y + 25, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawUnit(u) {
+    if (!u.alive && u.deathAlpha <= 0.02) return;
+    ctx.save();
+    ctx.globalAlpha = u.alive ? 1 : u.deathAlpha;
+    const bob = u.hopPath.length ? 0 : Math.sin(u.bobPhase) * 2.2;
+    const x = u.sx;
+    const y = u.sy + bob;
+
+    // Ground shadow
+    ctx.fillStyle = "rgba(0,0,0,0.36)";
+    ctx.beginPath();
+    ctx.ellipse(x, y + 18, 19, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rage aura
+    if (u.enraged) {
+      ctx.strokeStyle = `rgba(248,113,113,${0.45 + 0.3 * Math.sin(time * 8)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 16, 23, 10, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Defend aura
+    if (u.defending) {
+      ctx.strokeStyle = `rgba(34,211,238,${0.55 + 0.25 * Math.sin(time * 6)})`;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(x, y + 2, 26, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.translate(x, y);
+    ctx.scale(u.scaleX, u.scaleY);
+
+    if (u.role === "knight") {
+      // Cape
+      ctx.fillStyle = "#1d4ed8";
+      ctx.beginPath();
+      ctx.moveTo(-12, -2); ctx.lineTo(-18, 17); ctx.lineTo(14, 17); ctx.lineTo(12, -2); ctx.closePath();
+      ctx.fill();
+      // Armor body
+      ctx.fillStyle = u.flash > 0 ? "#ffffff" : "#cbd5e1";
+      roundRect(-12, -6, 24, 21, 6); ctx.fill();
+      // Chest trim
+      ctx.fillStyle = u.color;
+      roundRect(-6, -2, 12, 13, 3); ctx.fill();
+      // Helm
+      ctx.fillStyle = u.flash > 0 ? "#ffffff" : "#e2e8f0";
+      ctx.beginPath(); ctx.arc(0, -12, 11, 0, Math.PI * 2); ctx.fill();
+      // Visor
+      ctx.fillStyle = "#0f172a";
+      roundRect(-7, -14, 14, 4.5, 2); ctx.fill();
+      // Plume
+      ctx.fillStyle = C.gold;
+      ctx.beginPath(); ctx.ellipse(-2, -24, 7, 4, -0.35, 0, Math.PI * 2); ctx.fill();
+      // Shield
+      ctx.fillStyle = u.color;
+      ctx.strokeStyle = u.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-18, -4); ctx.lineTo(-8, -4); ctx.lineTo(-8, 8); ctx.lineTo(-13, 15); ctx.lineTo(-18, 8);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      // Sword
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.moveTo(13, 8); ctx.lineTo(22, -16); ctx.stroke();
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(9, 2); ctx.lineTo(19, 4); ctx.stroke();
+    } else if (u.role === "archer") {
+      // Cloak
+      ctx.fillStyle = u.flash > 0 ? "#ffffff" : u.color;
+      ctx.beginPath(); ctx.moveTo(-13, -4); ctx.lineTo(-16, 17); ctx.lineTo(16, 17); ctx.lineTo(13, -4); ctx.closePath(); ctx.fill();
+      // Ears
+      ctx.fillStyle = "#86efac";
+      ctx.beginPath(); ctx.moveTo(-9, -11); ctx.lineTo(-18, -15); ctx.lineTo(-10, -6); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(9, -11); ctx.lineTo(18, -15); ctx.lineTo(10, -6); ctx.fill();
+      // Head
+      ctx.fillStyle = u.flash > 0 ? "#ffffff" : "#4ade80";
+      ctx.beginPath(); ctx.arc(0, -10, 9.5, 0, Math.PI * 2); ctx.fill();
+      // Hood
+      ctx.fillStyle = u.color;
+      ctx.beginPath(); ctx.arc(0, -12, 10.5, Math.PI * 1.05, Math.PI * 1.95); ctx.fill();
+      // Eyes
+      ctx.fillStyle = u.elite ? C.gold : "#0f172a";
+      ctx.fillRect(-5, -11, 3, 3); ctx.fillRect(2, -11, 3, 3);
+      // Bow
+      ctx.strokeStyle = u.accent;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.arc(10, 2, 14, -1.0, 1.0); ctx.stroke();
+      ctx.strokeStyle = "#e2e8f0";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(17, -10); ctx.lineTo(17, 14); ctx.stroke();
+    } else {
+      // Berserker / Warlord
+      ctx.fillStyle = u.flash > 0 ? "#ffffff" : u.color;
+      roundRect(-14, -6, 28, 22, 6); ctx.fill();
+      ctx.fillStyle = u.accent;
+      ctx.fillRect(-14, -2, 28, 4);
+      // Head
+      ctx.fillStyle = u.flash > 0 ? "#ffffff" : "#22c55e";
+      ctx.beginPath(); ctx.arc(0, -12, 10, 0, Math.PI * 2); ctx.fill();
+      // Horns
+      ctx.fillStyle = u.elite ? C.gold : "#f1f5f9";
+      ctx.beginPath(); ctx.moveTo(-7, -18); ctx.lineTo(-15, -27); ctx.lineTo(-2, -21); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(7, -18); ctx.lineTo(15, -27); ctx.lineTo(2, -21); ctx.fill();
+      // Eyes
+      ctx.fillStyle = u.enraged ? C.gold : "#fef08a";
+      ctx.fillRect(-5, -13, 3.5, 3); ctx.fillRect(2, -13, 3.5, 3);
+      // Axe
+      ctx.strokeStyle = "#94a3b8";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(13, 12); ctx.lineTo(21, -14); ctx.stroke();
+      ctx.fillStyle = u.accent;
+      ctx.beginPath(); ctx.moveTo(19, -15); ctx.lineTo(28, -8); ctx.lineTo(18, -3); ctx.closePath(); ctx.fill();
+    }
+
+    ctx.restore();
+
+    // HP bar
+    const bw = 44, bh = 5.5;
+    const bx = x - bw / 2, by = y - 34;
+    ctx.fillStyle = "rgba(15,23,42,0.88)";
+    roundRect(bx - 1, by - 1, bw + 2, bh + 2, 3); ctx.fill();
+    const dispFrac = clamp(u.displayHp / u.maxHp, 0, 1);
+    const hpFrac = clamp(u.hp / u.maxHp, 0, 1);
+    ctx.fillStyle = "rgba(250,204,21,0.55)";
+    roundRect(bx, by, bw * dispFrac, bh, 2); ctx.fill();
+    ctx.fillStyle = u.role === "knight" ? C.green : (hpFrac > 0.45 ? C.red : "#fb923c");
+    if (hpFrac > 0) {
+      roundRect(bx, by, bw * hpFrac, bh, 2); ctx.fill();
+    }
+
+    // Stun stars & badge
+    if (u.stunned && u.alive) {
+      for (let i = 0; i < 3; i++) {
+        const ang = time * 4.5 + (i * Math.PI * 2) / 3;
+        const sx = x + Math.cos(ang) * 16;
+        const sy = y - 24 + Math.sin(ang) * 5;
+        ctx.fillStyle = C.gold;
+        ctx.beginPath(); ctx.arc(sx, sy, 3.0, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = "rgba(15,23,42,0.92)";
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 1.2;
+      roundRect(x - 19, by - 16, 38, 13, 4); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = C.gold;
+      ctx.font = "bold 9px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("STUN", x, by - 9.5);
+    }
+  }
+
+  function drawBoard() {
+    const lv = LEVELS[levelNum];
+    // Background + soft radial glow
+    ctx.fillStyle = lv.bg;
+    ctx.fillRect(0, 0, W, H);
+    const rg = ctx.createRadialGradient(BOARD_PAD + BOARD_PX / 2, H / 2, 40, BOARD_PAD + BOARD_PX / 2, H / 2, 440);
+    rg.addColorStop(0, lv.glow);
+    rg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, W, H);
+
+    drawMotes();
+
+    // Board frame
+    ctx.fillStyle = "#0e1526";
+    ctx.strokeStyle = C.panelBorder;
+    ctx.lineWidth = 2;
+    roundRect(BOARD_PAD - 5, BOARD_PAD - 5, BOARD_PX + 10, BOARD_PX + 10, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Tiles
+    for (let gy = 0; gy < GRID_SIZE; gy++) {
+      for (let gx = 0; gx < GRID_SIZE; gx++) {
+        const x = BOARD_PAD + gx * CELL_SIZE;
+        const y = BOARD_PAD + gy * CELL_SIZE;
+        ctx.fillStyle = (gx + gy) % 2 === 0 ? lv.tileA : lv.tileB;
+        ctx.fillRect(x, y, CELL_SIZE, CELL_SIZE);
+        ctx.strokeStyle = lv.tileEdge;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 0.5, y + 0.5, CELL_SIZE - 1, CELL_SIZE - 1);
+
+        const k = key(gx, gy);
+        if (reachable.has(k) && phase === "PLAYER_MOVE") {
+          ctx.fillStyle = `rgba(56, 189, 248, ${0.18 + 0.06 * Math.sin(time * 4)})`;
+          ctx.fillRect(x + 2, y + 2, CELL_SIZE - 4, CELL_SIZE - 4);
+          ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x + 3, y + 3, CELL_SIZE - 6, CELL_SIZE - 6);
+        }
+      }
+    }
+
+    // Attackable enemy highlight
+    if (phase === "PLAYER_ACT" || phase === "PLAYER_MOVE") {
+      for (const e of getAttackableEnemies()) {
+        const x = BOARD_PAD + e.x * CELL_SIZE;
+        const y = BOARD_PAD + e.y * CELL_SIZE;
+        ctx.fillStyle = `rgba(248, 113, 113, ${0.22 + 0.1 * Math.sin(time * 6)})`;
+        ctx.fillRect(x + 2, y + 2, CELL_SIZE - 4, CELL_SIZE - 4);
+        ctx.strokeStyle = C.red;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(x + 3, y + 3, CELL_SIZE - 6, CELL_SIZE - 6);
+      }
+    }
+
+    // Hover A* path preview
+    if (phase === "PLAYER_MOVE" && previewPath.length > 1) {
+      ctx.strokeStyle = C.gold;
+      ctx.lineWidth = 4;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      previewPath.forEach(([gx, gy], idx) => {
+        const [sx, sy] = gridToScreen(gx, gy);
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+      const [ex, ey] = gridToScreen(...previewPath[previewPath.length - 1]);
+      ctx.fillStyle = C.gold;
+      ctx.beginPath(); ctx.arc(ex, ey, 6, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Hover tile ring
+    if (hoverTile && screen === "PLAYING") {
+      const [hx, hy] = hoverTile;
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(BOARD_PAD + hx * CELL_SIZE + 2, BOARD_PAD + hy * CELL_SIZE + 2, CELL_SIZE - 4, CELL_SIZE - 4);
+    }
+
+    // Pillars
+    for (const k of obstacles) {
+      const [gx, gy] = k.split(",").map(Number);
+      drawPillar(gx, gy, lv);
+    }
+
+    // Units sorted by y
+    const units = [knight, ...enemies].filter(Boolean).sort((a, b) => a.sy - b.sy);
+    for (const u of units) drawUnit(u);
+
+    // Projectiles
+    for (const pr of projectiles) {
+      const x = lerp(pr.sx, pr.tx, pr.t);
+      const y = lerp(pr.sy, pr.ty, pr.t) - Math.sin(pr.t * Math.PI) * 34;
+      ctx.strokeStyle = pr.color;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(x - (pr.tx - pr.sx) * 0.06, y - (pr.ty - pr.sy) * 0.06);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(x, y, 2.8, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Particles
+    for (const p of particles) {
+      ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(1, p.size * (p.life / p.maxLife)), 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Floating texts
+    for (const f of floatTexts) {
+      const a = clamp(f.life / f.maxLife, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.font = `800 ${Math.round(16 * f.scale)}px -apple-system, BlinkMacSystemFont, sans-serif`;
+      ctx.textAlign = "center";
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = "rgba(11,16,28,0.9)";
+      ctx.strokeText(f.text, f.x, f.y);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, f.x, f.y);
+      ctx.restore();
+    }
+  }
+
+  function drawButton(rect, label, accent = C.panelBorder, enabled = true, highlight = false) {
+    const hover = enabled && pointInRect(mouse.x, mouse.y, rect);
+    ctx.fillStyle = !enabled ? "#161e2e" : (hover || highlight ? "#24324f" : C.panelLight);
+    ctx.strokeStyle = !enabled ? "#263248" : (hover || highlight ? accent : C.panelBorder);
+    ctx.lineWidth = hover || highlight ? 2 : 1.4;
+    roundRect(rect.x, rect.y, rect.w, rect.h, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = !enabled ? "#475569" : (hover || highlight ? accent : C.text);
+    ctx.font = "600 13.5px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
+  }
+
+  function drawHUD() {
+    const px = HUD_X;
+    const pw = HUD_WIDTH - 22;
+    const py = BOARD_PAD;
+    const ph = BOARD_PX;
+
+    ctx.fillStyle = C.panel;
+    ctx.strokeStyle = C.panelBorder;
+    ctx.lineWidth = 1.6;
+    roundRect(px, py, pw, ph, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    const lv = LEVELS[levelNum];
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = C.gold;
+    ctx.font = "800 18px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(`STAGE ${levelNum}`, px + 18, py + 16);
+    ctx.fillStyle = C.text;
+    ctx.font = "600 14px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(lv.name, px + 18, py + 39);
+
+    // Turn badge
+    const phaseLabel = phase === "PLAYER_MOVE" ? "YOUR TURN · MOVE" :
+      phase === "PLAYER_ACT" ? "YOUR TURN · ACT" :
+      phase === "ENEMY_TURN" ? "ENEMY TURN" : "RESOLVING...";
+    ctx.fillStyle = phase.startsWith("PLAYER") ? "rgba(56,189,248,0.14)" : "rgba(248,113,113,0.14)";
+    roundRect(px + 18, py + 66, pw - 36, 28, 7);
+    ctx.fill();
+    ctx.fillStyle = phase.startsWith("PLAYER") ? C.cyan : C.red;
+    ctx.font = "700 12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(`TURN ${turnNum}  •  ${phaseLabel}`, px + pw / 2, py + 80);
+
+    // Knight card
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = C.panelLight;
+    ctx.strokeStyle = "rgba(59,130,246,0.5)";
+    ctx.lineWidth = 1.4;
+    roundRect(px + 18, py + 106, pw - 36, 84, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = C.knightAccent;
+    ctx.font = "700 14px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("Sir Knight", px + 30, py + 116);
+    ctx.fillStyle = C.muted;
+    ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(`HP ${knight.hp}/${knight.maxHp}  ·  ATK ${knight.attack}  ·  POT ${potions}`, px + 30, py + 137);
+
+    // Knight HP bar
+    const kbx = px + 30, kby = py + 161, kbw = pw - 60, kbh = 9;
+    ctx.fillStyle = "#0b101c";
+    roundRect(kbx, kby, kbw, kbh, 4); ctx.fill();
+    ctx.fillStyle = C.green;
+    if (knight.hp > 0) roundRect(kbx, kby, kbw * clamp(knight.hp / knight.maxHp, 0, 1), kbh, 4);
+    ctx.fill();
+
+    // Enemy list
+    let ey = py + 204;
+    ctx.fillStyle = C.muted;
+    ctx.font = "700 11px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("ENEMIES", px + 18, ey);
+    ey += 18;
+    for (const e of enemies) {
+      ctx.fillStyle = e.alive ? C.panelLight : "#151c2c";
+      roundRect(px + 18, ey, pw - 36, 46, 8);
+      ctx.fill();
+      ctx.fillStyle = e.alive ? e.color : "#334155";
+      ctx.beginPath(); ctx.arc(px + 36, ey + 23, 11, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#fff";
+      ctx.font = "800 11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(e.label, px + 36, ey + 23.5);
+
+      ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillStyle = e.alive ? C.text : "#475569";
+      ctx.font = "600 12.5px -apple-system, BlinkMacSystemFont, sans-serif";
+      const tag = e.stunned ? "  [STUN]" : (e.enraged ? "  [RAGE]" : "");
+      ctx.fillText(`${e.name}${tag}`, px + 54, ey + 8);
+      ctx.fillStyle = e.alive ? C.muted : "#334155";
+      ctx.font = "500 11px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(e.alive ? `HP ${e.hp}/${e.maxHp} · ATK ${e.attack} · RNG ${e.attackRange}` : "DEFEATED", px + 54, ey + 26);
+      ey += 52;
+    }
+
+    // Action Buttons
+    const by0 = py + 382;
+    const bw = (pw - 44) / 2;
+    const bh = 36;
+    const canAct = phase === "PLAYER_ACT" || phase === "PLAYER_MOVE";
+    const attackable = getAttackableEnemies();
+
+    hudButtons = {
+      skip: { x: px + 18, y: by0, w: bw, h: bh },
+      attack: { x: px + 26 + bw, y: by0, w: bw, h: bh },
+      defend: { x: px + 18, y: by0 + 44, w: bw, h: bh },
+      heal: { x: px + 26 + bw, y: by0 + 44, w: bw, h: bh },
+      restart: { x: px + 18, y: py + ph - 88, w: bw, h: 32 },
+      mute: { x: px + 26 + bw, y: py + ph - 88, w: bw, h: 32 },
+      menu: { x: px + 18, y: py + ph - 48, w: bw, h: 32 },
+      exit: { x: px + 26 + bw, y: py + ph - 48, w: bw, h: 32 },
+    };
+
+    drawButton(hudButtons.skip, "Stay (SPACE)", C.blue, phase === "PLAYER_MOVE");
+    drawButton(hudButtons.attack, "Attack (A)", C.red, canAct && attackable.length > 0, attackable.length > 0);
+    drawButton(hudButtons.defend, "Defend (D)", C.cyan, canAct);
+    drawButton(hudButtons.heal, `Heal ${potions} (H)`, C.green, canAct && potions > 0 && knight.hp < knight.maxHp);
+
+    // Combat log
+    const ly = by0 + 96;
+    ctx.fillStyle = "#0e1526";
+    ctx.strokeStyle = "#263248";
+    ctx.lineWidth = 1;
+    roundRect(px + 18, ly, pw - 36, 98, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    logs.slice(0, 4).forEach((entry, i) => {
+      ctx.fillStyle = entry.color;
+      ctx.font = "500 11.2px -apple-system, BlinkMacSystemFont, sans-serif";
+      const txt = entry.msg.length > 36 ? entry.msg.slice(0, 35) + "…" : entry.msg;
+      ctx.fillText(txt, px + 28, ly + 10 + i * 20);
+    });
+
+    drawButton(hudButtons.restart, "Restart (R)", C.gold, true);
+    drawButton(hudButtons.mute, sfx.muted ? "SFX: OFF (M)" : "SFX: ON (M)", C.cyan, true);
+    drawButton(hudButtons.menu, "Menu (TAB)", C.blue, true);
+    drawButton(hudButtons.exit, "Exit (ESC)", C.red, true);
+  }
+
+  function drawMenu() {
+    const lv = LEVELS[1];
+    ctx.fillStyle = lv.bg;
+    ctx.fillRect(0, 0, W, H);
+    const rg = ctx.createRadialGradient(W / 2, H * 0.36, 40, W / 2, H * 0.36, 520);
+    rg.addColorStop(0, "rgba(37, 68, 122, 0.42)");
+    rg.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle background grid
+    ctx.strokeStyle = "rgba(148,163,184,0.06)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x < W; x += 52) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = 0; y < H; y += 52) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    drawMotes();
+
+    // Title
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = C.gold;
+    ctx.font = "700 13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("TURN-BASED TACTICAL RPG  •  WEB EDITION", W / 2, 132);
+
+    ctx.fillStyle = C.text;
+    ctx.font = "900 54px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("TACTICAL GRID DUEL", W / 2, 186);
+
+    ctx.fillStyle = C.muted;
+    ctx.font = "500 17px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("Outmaneuver AI Goblins across two handcrafted arenas.", W / 2, 232);
+
+    // Center card
+    const cw = 360, cx = (W - cw) / 2, cy = 278;
+    ctx.fillStyle = "rgba(18,26,44,0.88)";
+    ctx.strokeStyle = C.panelBorder;
+    ctx.lineWidth = 1.6;
+    roundRect(cx, cy, cw, 286, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    menuButtons = {
+      play: { x: cx + 32, y: cy + 30, w: cw - 64, h: 52 },
+      help: { x: cx + 32, y: cy + 98, w: cw - 64, h: 46 },
+      mute: { x: cx + 32, y: cy + 160, w: cw - 64, h: 46 },
+      reset: { x: cx + 32, y: cy + 222, w: cw - 64, h: 38 },
+    };
+
+    drawButton(menuButtons.play, "PLAY GAME  (Starts Stage 1)", C.gold, true, true);
+    drawButton(menuButtons.help, "HOW TO PLAY", C.cyan, true);
+    drawButton(menuButtons.mute, sfx.muted ? "AUDIO: MUTED (M)" : "AUDIO: ON (M)", C.blue, true);
+    drawButton(menuButtons.reset, "RESET PROGRESS", C.red, true);
+
+    // Footnote (no Level 2 selector on menu!)
+    ctx.fillStyle = C.muted;
+    ctx.font = "500 13px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("Stage 2: Ember Sanctum unlocks after clearing Stage 1: Ruined Courtyard", W / 2, 608);
+    ctx.fillStyle = "rgba(148,163,184,0.55)";
+    ctx.font = "500 12px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("Built with Python/Pygame & HTML5 Canvas  •  Press ENTER to Play", W / 2, 646);
+  }
+
+  function drawHelp() {
+    ctx.fillStyle = "#0b101c";
+    ctx.fillRect(0, 0, W, H);
+    drawMotes();
+
+    const cw = 720, ch = 520, cx = (W - cw) / 2, cy = (H - ch) / 2;
+    ctx.fillStyle = C.panel;
+    ctx.strokeStyle = C.panelBorder;
+    ctx.lineWidth = 1.6;
+    roundRect(cx, cy, cw, ch, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = C.gold;
+    ctx.font = "800 28px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("HOW TO PLAY", W / 2, cy + 28);
+
+    const lines = [
+      ["MOVEMENT (BFS + A*)", "Click any glowing blue tile (3-tile range) to hop along the golden A* preview path."],
+      ["SINGLE-ROUND STUN", "Any enemy struck by Sir Knight is STUNNED and skips its strike for that round only."],
+      ["CRITICAL & DEFENSE", "22% chance to CRIT (1.5× DMG). Shield Stance (D) halves incoming damage for 1 turn."],
+      ["HEAL POTIONS", "Start with 3 potions (+18 HP each). Clearing Stage 1 grants +20 HP & +1 Potion."],
+      ["ENEMY AI ROLES", "Archers/Snipers kite at range with line-of-sight. Berserkers/Warlords Blood Rage at ≤50% HP."],
+      ["CONTROLS", "SPACE stay · A attack · D defend · H heal · R restart · M mute · TAB/ESC menu."],
+    ];
+
+    ctx.textAlign = "left";
+    let y = cy + 90;
+    for (const [title, desc] of lines) {
+      ctx.fillStyle = C.cyan;
+      ctx.font = "700 13px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(title, cx + 44, y);
+      ctx.fillStyle = C.text;
+      ctx.font = "400 14px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(desc, cx + 44, y + 20);
+      y += 60;
+    }
+
+    menuButtons = {
+      back: { x: W / 2 - 120, y: cy + ch - 68, w: 240, h: 44 },
+    };
+    drawButton(menuButtons.back, "BACK TO MENU (ESC)", C.gold, true, true);
+  }
+
+  function drawOverlay(title, subtitle, primaryLabel, accent) {
+    ctx.fillStyle = "rgba(8, 12, 22, 0.78)";
+    ctx.fillRect(0, 0, W, H);
+
+    const cw = 480, ch = 260, cx = (W - cw) / 2, cy = (H - ch) / 2;
+    ctx.fillStyle = C.panel;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    roundRect(cx, cy, cw, ch, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = accent;
+    ctx.font = "900 36px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(title, W / 2, cy + 68);
+
+    ctx.fillStyle = C.text;
+    ctx.font = "500 16px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(subtitle, W / 2, cy + 114);
+
+    menuButtons = {
+      primary: { x: cx + 46, y: cy + 166, w: 186, h: 46 },
+      menu: { x: cx + 248, y: cy + 166, w: 186, h: 46 },
+    };
+    drawButton(menuButtons.primary, primaryLabel, accent, true, true);
+    drawButton(menuButtons.menu, "MAIN MENU", C.blue, true);
+  }
+
+  function render() {
+    ctx.save();
+    if (shake > 0.2) {
+      ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    }
+
+    if (screen === "MENU") {
+      drawMenu();
+    } else if (screen === "HELP") {
+      drawHelp();
+    } else {
+      drawBoard();
+      drawHUD();
+      if (screen === "LEVEL_CLEAR") {
+        drawOverlay("STAGE CLEARED!", `Proceed to Stage 2: Ember Sanctum (+20 HP, +1 Potion)`, "NEXT STAGE (ENTER)", C.gold);
+      } else if (screen === "VICTORY") {
+        drawOverlay("VICTORY!", `All realms conquered! Final Score: ${score}`, "PLAY AGAIN (ENTER)", C.green);
+      } else if (screen === "DEFEAT") {
+        drawOverlay("DEFEAT", `Sir Knight fell in ${LEVELS[levelNum].name}.`, "RETRY (ENTER)", C.red);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  // --- INPUT ---
+  function getCanvasPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * W,
+      y: ((e.clientY - rect.top) / rect.height) * H,
+    };
+  }
+
+  canvas.addEventListener("mousemove", e => {
+    mouse = getCanvasPos(e);
+    if (screen === "PLAYING") {
+      hoverTile = screenToGrid(mouse.x, mouse.y);
+      if (phase === "PLAYER_MOVE" && hoverTile && reachable.has(key(...hoverTile))) {
+        previewPath = aStarPath(knight.x, knight.y, hoverTile[0], hoverTile[1], obstacles, occupiedSet(knight));
+      } else {
+        previewPath = [];
+      }
+    }
+  });
+
+  canvas.addEventListener("click", e => {
+    sfx.ensure();
+    const pos = getCanvasPos(e);
+    mouse = pos;
+
+    if (screen === "MENU") {
+      if (pointInRect(pos.x, pos.y, menuButtons.play)) { sfx.play("select"); startNewGame(); }
+      else if (pointInRect(pos.x, pos.y, menuButtons.help)) { sfx.play("select"); screen = "HELP"; }
+      else if (pointInRect(pos.x, pos.y, menuButtons.mute)) { sfx.muted = !sfx.muted; }
+      else if (pointInRect(pos.x, pos.y, menuButtons.reset)) { sfx.play("select"); score = 0; }
+      return;
+    }
+    if (screen === "HELP") {
+      if (pointInRect(pos.x, pos.y, menuButtons.back)) { sfx.play("select"); screen = "MENU"; }
+      return;
+    }
+    if (screen === "LEVEL_CLEAR") {
+      if (pointInRect(pos.x, pos.y, menuButtons.primary)) loadLevel(levelNum + 1, true);
+      else if (pointInRect(pos.x, pos.y, menuButtons.menu)) screen = "MENU";
+      return;
+    }
+    if (screen === "VICTORY" || screen === "DEFEAT") {
+      if (pointInRect(pos.x, pos.y, menuButtons.primary)) startNewGame();
+      else if (pointInRect(pos.x, pos.y, menuButtons.menu)) screen = "MENU";
+      return;
+    }
+
+    // HUD buttons
+    if (pointInRect(pos.x, pos.y, hudButtons.skip) && phase === "PLAYER_MOVE") {
+      sfx.play("select"); phase = "PLAYER_ACT"; updateReachable(); addLog("Staying put. Choose action.", C.muted); return;
+    }
+    if (pointInRect(pos.x, pos.y, hudButtons.attack)) {
+      const targets = getAttackableEnemies();
+      if (targets.length && (phase === "PLAYER_ACT" || phase === "PLAYER_MOVE")) knightAttack(targets[0]);
+      return;
+    }
+    if (pointInRect(pos.x, pos.y, hudButtons.defend)) { knightDefend(); return; }
+    if (pointInRect(pos.x, pos.y, hudButtons.heal)) { knightHeal(); return; }
+    if (pointInRect(pos.x, pos.y, hudButtons.restart)) { sfx.play("select"); loadLevel(levelNum, false); return; }
+    if (pointInRect(pos.x, pos.y, hudButtons.mute)) { sfx.muted = !sfx.muted; return; }
+    if (pointInRect(pos.x, pos.y, hudButtons.menu) || pointInRect(pos.x, pos.y, hudButtons.exit)) { sfx.play("select"); screen = "MENU"; return; }
+
+    // Board clicks
+    const tile = screenToGrid(pos.x, pos.y);
+    if (!tile) return;
+    const [gx, gy] = tile;
+
+    if (phase === "PLAYER_MOVE") {
+      const clickedEnemy = enemies.find(en => en.alive && en.x === gx && en.y === gy);
+      if (clickedEnemy && manhattan(knight.x, knight.y, gx, gy) <= knight.attackRange) {
+        knightAttack(clickedEnemy);
+        return;
+      }
+      if (reachable.has(key(gx, gy))) {
+        const path = aStarPath(knight.x, knight.y, gx, gy, obstacles, occupiedSet(knight));
+        if (path.length > 1) {
+          startHop(knight, path, () => {
+            phase = "PLAYER_ACT";
+            updateReachable();
+            const near = getAttackableEnemies();
+            addLog(near.length ? "Click red enemy (A), Defend (D), or Heal (H)." : "No enemy in range. Defend (D) or Heal (H).", C.muted);
+          });
+        } else {
+          phase = "PLAYER_ACT";
+          updateReachable();
+        }
+      }
+    } else if (phase === "PLAYER_ACT") {
+      const clickedEnemy = enemies.find(en => en.alive && en.x === gx && en.y === gy);
+      if (clickedEnemy && manhattan(knight.x, knight.y, gx, gy) <= knight.attackRange) {
+        knightAttack(clickedEnemy);
+      }
+    }
+  });
+
+  window.addEventListener("keydown", e => {
+    const k = e.key.toLowerCase();
+    if ([" ", "tab", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(k)) {
+      e.preventDefault();
+    }
+    if (k === "m") { sfx.muted = !sfx.muted; return; }
+
+    if (screen === "MENU") {
+      if (k === "enter" || k === " ") startNewGame();
+      return;
+    }
+    if (screen === "HELP") {
+      if (k === "escape" || k === "tab" || k === "enter") screen = "MENU";
+      return;
+    }
+    if (screen === "LEVEL_CLEAR") {
+      if (k === "enter" || k === "n" || k === " ") loadLevel(levelNum + 1, true);
+      else if (k === "escape" || k === "tab") screen = "MENU";
+      return;
+    }
+    if (screen === "VICTORY" || screen === "DEFEAT") {
+      if (k === "enter" || k === "r") startNewGame();
+      else if (k === "escape" || k === "tab") screen = "MENU";
+      return;
+    }
+
+    if (k === "escape" || k === "q" || k === "tab") { screen = "MENU"; return; }
+    if (k === "r") { loadLevel(levelNum, false); return; }
+    if (k === " " && phase === "PLAYER_MOVE") {
+      phase = "PLAYER_ACT";
+      updateReachable();
+      addLog("Staying put. Choose action.", C.muted);
+      return;
+    }
+    if (k === "a" && (phase === "PLAYER_ACT" || phase === "PLAYER_MOVE")) {
+      const targets = getAttackableEnemies();
+      if (targets.length) knightAttack(targets[0]);
+      return;
+    }
+    if (k === "d") { knightDefend(); return; }
+    if (k === "h") { knightHeal(); return; }
+  });
+
+  // Init
+  spawnMotes(LEVELS[1]);
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
